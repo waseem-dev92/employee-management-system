@@ -675,3 +675,19 @@ components:
       required:
         - status
         - count
+
+    ImportResult:
+      type: object
+      properties:
+        inserted:
+          type: integer
+        skipped:
+          type: integer
+        errors:
+          type: array
+          items:
+            type: string
+      required:
+        - inserted
+        - skipped
+        - errors

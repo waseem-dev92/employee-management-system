@@ -163,6 +163,12 @@ export interface StatusBreakdown {
   count: number;
 }
 
+export interface ImportResult {
+  inserted: number;
+  skipped: number;
+  errors: string[];
+}
+
 export type ListEmployeesParams = {
 search?: string;
 departmentId?: number;

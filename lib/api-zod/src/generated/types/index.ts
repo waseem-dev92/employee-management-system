@@ -21,6 +21,7 @@ export * from './employeeUpdate';
 export * from './employeeUpdateStatus';
 export * from './errorResponse';
 export * from './healthStatus';
+export * from './importResult';
 export * from './listEmployeesParams';
 export * from './listEmployeesStatus';
 export * from './loginInput';

@@ -1,5 +1,6 @@
 import { Router, type IRouter } from "express";
 import { eq, ilike, and, sql, type SQL } from "drizzle-orm";
+import multer from "multer";
 import { db, employeesTable, departmentsTable } from "@workspace/db";
 import {
   CreateEmployeeBody,
@@ -9,6 +10,8 @@ import {
   DeleteEmployeeParams,
   ListEmployeesQueryParams,
 } from "@workspace/api-zod";
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 const router: IRouter = Router();
 
@@ -33,6 +36,167 @@ function formatEmployee(
     updatedAt: emp.updatedAt.toISOString(),
   };
 }
+
+// ─── CSV Export ──────────────────────────────────────────────────────────────
+// Must be registered BEFORE /employees/:id to avoid "export" being parsed as id
+
+router.get("/employees/export", async (req, res): Promise<void> => {
+  const rows = await db
+    .select({ emp: employeesTable, deptName: departmentsTable.name })
+    .from(employeesTable)
+    .leftJoin(departmentsTable, eq(employeesTable.departmentId, departmentsTable.id))
+    .orderBy(employeesTable.fullName);
+
+  const headers = [
+    "id", "fullName", "email", "phone", "departmentId", "departmentName",
+    "designation", "salary", "joiningDate", "address", "status",
+  ];
+
+  function csvCell(value: unknown): string {
+    if (value == null) return "";
+    const str = String(value);
+    if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  }
+
+  const lines = [
+    headers.join(","),
+    ...rows.map((r) =>
+      [
+        r.emp.id,
+        r.emp.fullName,
+        r.emp.email,
+        r.emp.phone ?? "",
+        r.emp.departmentId ?? "",
+        r.deptName ?? "",
+        r.emp.designation ?? "",
+        r.emp.salary != null ? Number(r.emp.salary) : "",
+        r.emp.joiningDate ?? "",
+        r.emp.address ?? "",
+        r.emp.status,
+      ]
+        .map(csvCell)
+        .join(",")
+    ),
+  ];
+
+  res.setHeader("Content-Type", "text/csv");
+  res.setHeader("Content-Disposition", "attachment; filename=\"employees.csv\"");
+  res.send(lines.join("\r\n"));
+});
+
+// ─── CSV Import ───────────────────────────────────────────────────────────────
+
+router.post(
+  "/employees/import",
+  upload.single("file"),
+  async (req, res): Promise<void> => {
+    if (!req.file) {
+      res.status(400).json({ error: "No file uploaded" });
+      return;
+    }
+
+    const text = req.file.buffer.toString("utf-8");
+    const lines = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    if (lines.length < 2) {
+      res.status(400).json({ error: "File is empty or has no data rows" });
+      return;
+    }
+
+    function parseRow(line: string): string[] {
+      const result: string[] = [];
+      let current = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') {
+            current += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === "," && !inQuotes) {
+          result.push(current);
+          current = "";
+        } else {
+          current += ch;
+        }
+      }
+      result.push(current);
+      return result;
+    }
+
+    const headerLine = lines[0].toLowerCase();
+    const headers = parseRow(headerLine);
+    const idx = (name: string) => headers.indexOf(name);
+
+    const fnIdx = idx("fullname");
+    const emailIdx = idx("email");
+    const statusIdx = idx("status");
+
+    if (fnIdx === -1 || emailIdx === -1) {
+      res.status(400).json({ error: "CSV must have 'fullName' and 'email' columns" });
+      return;
+    }
+
+    let inserted = 0;
+    let skipped = 0;
+    const errors: string[] = [];
+
+    for (let i = 1; i < lines.length; i++) {
+      const cols = parseRow(lines[i]);
+      const fullName = cols[fnIdx]?.trim();
+      const email = cols[emailIdx]?.trim();
+
+      if (!fullName || !email) {
+        skipped++;
+        errors.push(`Row ${i + 1}: missing fullName or email`);
+        continue;
+      }
+
+      const phone = idx("phone") !== -1 ? cols[idx("phone")]?.trim() || null : null;
+      const deptIdRaw = idx("departmentid") !== -1 ? cols[idx("departmentid")]?.trim() : "";
+      const departmentId = deptIdRaw && !isNaN(Number(deptIdRaw)) ? Number(deptIdRaw) : null;
+      const designation = idx("designation") !== -1 ? cols[idx("designation")]?.trim() || null : null;
+      const salaryRaw = idx("salary") !== -1 ? cols[idx("salary")]?.trim() : "";
+      const salary = salaryRaw && !isNaN(Number(salaryRaw)) ? String(Number(salaryRaw)) : null;
+      const joiningDate = idx("joiningdate") !== -1 ? cols[idx("joiningdate")]?.trim() || null : null;
+      const address = idx("address") !== -1 ? cols[idx("address")]?.trim() || null : null;
+      const statusRaw = statusIdx !== -1 ? cols[statusIdx]?.trim() : "";
+      const status = ["active", "inactive", "on_leave"].includes(statusRaw) ? statusRaw : "active";
+
+      try {
+        await db.insert(employeesTable).values({
+          fullName,
+          email,
+          phone,
+          departmentId,
+          designation,
+          salary,
+          joiningDate,
+          address,
+          status,
+        });
+        inserted++;
+      } catch (err) {
+        skipped++;
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`Row ${i + 1} (${email}): ${msg.includes("unique") ? "duplicate email" : "insert failed"}`);
+      }
+    }
+
+    res.json({ inserted, skipped, errors });
+  }
+);
+
+// ─── List & Create ────────────────────────────────────────────────────────────
 
 router.get("/employees", async (req, res): Promise<void> => {
   const parsed = ListEmployeesQueryParams.safeParse(req.query);

@@ -1,6 +1,6 @@
 import { useState, useCallback } from "react";
 import { Link } from "wouter";
-import { Plus, Search, Pencil, Trash2, ChevronLeft, ChevronRight } from "lucide-react";
+import { Plus, Search, Pencil, Trash2, ChevronLeft, ChevronRight, Upload, Download } from "lucide-react";
 import {
   useListEmployees,
   useDeleteEmployee,
@@ -11,7 +11,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,6 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ImportEmployeesModal } from "@/components/import-employees-modal";
 
 function StatusBadge({ status }: { status: string }) {
   const variants: Record<string, string> = {
@@ -49,6 +49,13 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
+function handleExport() {
+  const link = document.createElement("a");
+  link.href = "/api/employees/export";
+  link.download = "employees.csv";
+  link.click();
+}
+
 export default function EmployeesPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
@@ -56,6 +63,7 @@ export default function EmployeesPage() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
   const [deleteId, setDeleteId] = useState<number | null>(null);
+  const [showImport, setShowImport] = useState(false);
   const limit = 10;
 
   const params = {
@@ -98,17 +106,27 @@ export default function EmployeesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Employees</h1>
           <p className="text-sm text-muted-foreground mt-1">{data?.total ?? 0} total employees</p>
         </div>
-        <Link href="/employees/new">
-          <Button data-testid="button-add-employee">
-            <Plus className="h-4 w-4 mr-2" />
-            Add Employee
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button variant="outline" size="sm" onClick={handleExport} className="gap-2" data-testid="button-export-csv">
+            <Download className="h-4 w-4" />
+            Export CSV
           </Button>
-        </Link>
+          <Button variant="outline" size="sm" onClick={() => setShowImport(true)} className="gap-2" data-testid="button-import-csv">
+            <Upload className="h-4 w-4" />
+            Import CSV
+          </Button>
+          <Link href="/employees/new">
+            <Button data-testid="button-add-employee">
+              <Plus className="h-4 w-4 mr-2" />
+              Add Employee
+            </Button>
+          </Link>
+        </div>
       </div>
 
       {/* Filters */}
@@ -265,6 +283,9 @@ export default function EmployeesPage() {
           </div>
         )}
       </div>
+
+      {/* Import modal */}
+      <ImportEmployeesModal open={showImport} onOpenChange={setShowImport} />
 
       {/* Delete confirmation */}
       <AlertDialog open={deleteId !== null} onOpenChange={() => setDeleteId(null)}>
